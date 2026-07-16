@@ -1,7 +1,7 @@
 ## 1. 项目初始化与数据库环境搭建
 
 - [x] 1.1 初始化 Go 模块 (go mod init) 并安装 postgres 驱动以及 rate 限流相关库
-- [ ] 1.2 创建 SQL 迁移脚本，定义 `notifications` 表、`delivery_logs` 表和对应的高效索引
+- [x] 1.2 创建 SQL 迁移脚本，定义 `notifications` 表、`delivery_logs` 表和对应的高效索引
 - [ ] 1.3 编写数据库连接初始化逻辑，配置连接池参数，并实现服务启动时的 DB Ping 探测
 
 ## 2. Ingestion API 与鉴权实现
