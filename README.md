@@ -66,7 +66,7 @@
    为了防止单个故障供应商打爆全局全局工作协程池，限流器采用**“非阻塞重调度”**策略：如果目标域名当前超出 QPS 限制，调度引擎不阻塞挂起协程，而是直接修改任务的 `next_retry_at`（延后 2 秒）并提交事务释放行锁，立即开始调度下一个其他域名的任务。这保障了其他健康通道的吞吐量。
 4. **带随机抖动的指数退避重试 (Exponential Backoff with Jitter)**
    当通知投递失败时，系统将根据重试次数计算下一次投递时间，并在公式中加入 $\pm 20\%$ 的随机抖动（Jitter），拉开请求时间轴，避免对外部不可用的 API 造成 Thundering Herd（惊群雪崩）效应：
-   $$\text{backoff} = \min(5\text{s} \times 2^{\text{retry\_count}}, 12\text{h}) \pm 20\% \text{ Jitter}$$
+   $$\text{backoff} = \min(5\text{s} \times 2^{\text{retry\textunderscore count}}, 12\text{h}) \pm 20\% \text{ Jitter}$$
 
 ---
 
@@ -118,7 +118,7 @@
 
 ### 2. AI 提供了帮助的关键点
 * **指数退避数学推演**：AI 帮助推演了带有随机抖动 (Jitter) 的指数退避函数（`worker/retry.go`）计算逻辑。
-* ** स्किप 锁并发测试**：AI 编写了高并发下测试 `FOR UPDATE SKIP LOCKED` 行锁并发消费的测试用例（`poller_test.go`），这对于验证多实例安全抢占很有帮助。
+* **Skip 锁并发测试**：AI 编写了高并发下测试 `FOR UPDATE SKIP LOCKED` 行锁并发消费的测试用例（`poller_test.go`），这对于验证多实例安全抢占很有帮助。
 * **Docker 部署配置**：AI 协助配置了 Go 镜像的多阶段构建（Multi-Stage Dockerfile）。
 
 ### 3. 哪些关键决策由人类自己做出？

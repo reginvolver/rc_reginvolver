@@ -60,7 +60,6 @@ func main() {
 
 	go func() {
 		log.Printf("HTTP Server is listening on port %s...", port)
-		log.Printf("Access dashboard at http://localhost:%s/dashboard/", port)
 		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 			log.Fatalf("HTTP Server ListenAndServe failed: %v", err)
 		}
