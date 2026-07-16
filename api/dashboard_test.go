@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strings"
 	"testing"
 
 	"rc_reginvolver/db"
@@ -135,5 +136,24 @@ func TestDashboardAPI(t *testing.T) {
 	}
 	if retryCount != 0 {
 		t.Errorf("expected retry_count to be reset to 0, got %d", retryCount)
+	}
+}
+
+func TestDashboardFrontendHTML(t *testing.T) {
+	server := NewServer(nil)
+	mux := http.NewServeMux()
+	server.RegisterRoutes(mux)
+
+	req := httptest.NewRequest("GET", "/dashboard/", nil)
+	rr := httptest.NewRecorder()
+	mux.ServeHTTP(rr, req)
+
+	if rr.Code != http.StatusOK {
+		t.Errorf("expected status 200, got %d", rr.Code)
+	}
+
+	body := rr.Body.String()
+	if !strings.Contains(body, "RegInvolver") {
+		t.Errorf("expected dashboard html body to contain 'RegInvolver', got: %s", body)
 	}
 }
