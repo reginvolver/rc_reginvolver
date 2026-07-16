@@ -1,0 +1,10 @@
+.DS_Store
+reginvolver
+*.db
+*.db-journal
+*.exe
+*.test
+bin/
+tmp/
+dist/
+.gemini/
