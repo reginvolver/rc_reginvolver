@@ -96,7 +96,38 @@ func (s *Server) HandleDeliver(w http.ResponseWriter, r *http.Request) {
 		req.MaxRetries = 5
 	}
 
-	// For Task 2.1 validation tests, return StatusAccepted
+	var taskID string
+	if s.db != nil {
+		headersJSON, err := json.Marshal(req.Headers)
+		if err != nil {
+			http.Error(w, "failed to marshal headers", http.StatusInternalServerError)
+			return
+		}
+
+		metadataJSON, err := json.Marshal(req.Metadata)
+		if err != nil {
+			http.Error(w, "failed to marshal metadata", http.StatusInternalServerError)
+			return
+		}
+
+		err = s.db.QueryRowContext(r.Context(), `
+			INSERT INTO notifications (target_url, method, headers, body, metadata, max_retries, status)
+			VALUES ($1, $2, $3, $4, $5, $6, 'pending')
+			RETURNING id
+		`, req.TargetURL, req.Method, headersJSON, req.Body, metadataJSON, req.MaxRetries).Scan(&taskID)
+
+		if err != nil {
+			http.Error(w, "failed to save notification: "+err.Error(), http.StatusInternalServerError)
+			return
+		}
+	} else {
+		taskID = "00000000-0000-0000-0000-000000000000"
+	}
+
+	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusAccepted)
-	w.Write([]byte(`{"status":"accepted"}`))
+	json.NewEncoder(w).Encode(map[string]string{
+		"task_id": taskID,
+		"status":  "pending",
+	})
 }
