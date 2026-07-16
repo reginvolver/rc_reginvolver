@@ -3,10 +3,14 @@ package db
 import (
 	"context"
 	"database/sql"
+	_ "embed"
 	"time"
 
 	_ "github.com/jackc/pgx/v5/stdlib"
 )
+
+//go:embed migrations/000001_init.up.sql
+var initSQL string
 
 type DB struct {
 	*sql.DB
@@ -25,10 +29,16 @@ func InitDB(connStr string) (*DB, error) {
 	sqlDB.SetConnMaxLifetime(5 * time.Minute)
 
 	// Set a timeout for the ping to avoid hanging indefinitely if the host is down
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
 	if err := sqlDB.PingContext(ctx); err != nil {
+		sqlDB.Close()
+		return nil, err
+	}
+
+	// Run embedded migration
+	if _, err := sqlDB.ExecContext(ctx, initSQL); err != nil {
 		sqlDB.Close()
 		return nil, err
 	}
