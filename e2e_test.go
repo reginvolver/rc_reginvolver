@@ -175,8 +175,3 @@ func TestE2EIntegration(t *testing.T) {
 		t.Errorf("expected 2 total delivery logs after manual retry, got %d", logCount)
 	}
 }
-
-// Dummy main so the package is buildable as an executable if required
-func main() {
-	fmt.Println("RegInvolver E2E test suite. Run using 'go test'.")
-}
