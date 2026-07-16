@@ -14,10 +14,10 @@
 
 - [x] 3.1 编写 Poller 逻辑，实现每秒轮询一次数据库，使用 `FOR UPDATE SKIP LOCKED` 捞取满足条件的待处理行
 - [x] 3.2 基于 `golang.org/x/time/rate` 实现并发安全的全局域名（Host）速率限流管理器
-- [ ] 3.3 实现基于 Golang Buffered Channel 的有界 Worker 协程池，并将 Poller 捞取的任务投递至协程池
-- [ ] 3.4 编写带抖动 (Jitter) 的指数退避计算函数
-- [ ] 3.5 编写 HTTP 投递客户端，执行请求并在失败时更新重试状态及计算 `next_retry_at`
-- [ ] 3.6 编写投递审计日志（Audit Log）写入逻辑，将每次 HTTP 尝试详情写入 `delivery_logs` 表
+- [x] 3.3 实现基于 Golang Buffered Channel 的有界 Worker 协程池，并将 Poller 捞取的任务投递至协程池
+- [x] 3.4 编写带抖动 (Jitter) 的指数退避计算函数
+- [x] 3.5 编写 HTTP 投递客户端，执行请求并在失败时更新重试状态及计算 `next_retry_at`
+- [x] 3.6 编写投递审计日志（Audit Log）写入逻辑，将每次 HTTP 尝试详情写入 `delivery_logs` 表
 
 ## 4. UI Dashboard 管理后台实现
 
