@@ -19,7 +19,10 @@ func NewServer(database *db.DB) *Server {
 }
 
 func (s *Server) RegisterRoutes(mux *http.ServeMux) {
-	mux.HandleFunc("/api/v1/deliver", s.authMiddleware(s.HandleDeliver))
+	mux.HandleFunc("POST /api/v1/deliver", s.authMiddleware(s.HandleDeliver))
+	mux.HandleFunc("GET /api/v1/tasks", s.authMiddleware(s.HandleGetTasks))
+	mux.HandleFunc("GET /api/v1/tasks/{id}/logs", s.authMiddleware(s.HandleGetTaskLogs))
+	mux.HandleFunc("POST /api/v1/tasks/{id}/retry", s.authMiddleware(s.HandleRetryTask))
 }
 
 func (s *Server) authMiddleware(next http.HandlerFunc) http.HandlerFunc {

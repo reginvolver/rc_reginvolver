@@ -21,9 +21,9 @@
 
 ## 4. UI Dashboard 管理后台实现
 
-- [ ] 4.1 编写 Dashboard API 接口，实现带分页的任务列表查询（支持按状态过滤、按 target_url 或 metadata 内的键值检索）
-- [ ] 4.2 编写任务审计详情与时间线接口，支持根据 task_id 级联查询历次尝试日志
-- [ ] 4.3 编写手动重试 API `POST /api/v1/tasks/:id/retry`，用于重置死信任务状态为 `pending`
+- [x] 4.1 编写 Dashboard API 接口，实现带分页的任务列表查询（支持按状态过滤、按 target_url 或 metadata 内的键值检索）
+- [x] 4.2 编写任务审计详情与时间线接口，支持根据 task_id 级联查询历次尝试日志
+- [x] 4.3 编写手动重试 API `POST /api/v1/tasks/:id/retry`，用于重置死信任务状态为 `pending`
 - [ ] 4.4 开发精美的 Dashboard HTML/CSS/JS 单页面应用 (SPA)，呈现状态概览、任务列表和详情时间线
 - [ ] 4.5 使用 `go:embed` 将前端静态资源打包并挂载至 Go 的 HTTP 路由中
 
