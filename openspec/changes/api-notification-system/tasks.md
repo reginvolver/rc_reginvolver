@@ -7,7 +7,7 @@
 ## 2. Ingestion API 与鉴权实现
 
 - [x] 2.1 编写 Ingestion API HTTP 处理函数，支持接收并校验投递参数 (`target_url`, `method`, `headers`, `body`, `metadata`, `max_retries`)
-- [ ] 2.2 实现静态 API Key 拦截器/中间件，支持从环境变量读取配置并验证 `X-API-Key` 头
+- [x] 2.2 实现静态 API Key 拦截器/中间件，支持从环境变量读取配置并验证 `X-API-Key` 头
 - [ ] 2.3 编写数据库写入逻辑，将合法请求存入数据库并立即向客户端返回 `202 Accepted`
 
 ## 3. 后台 Worker 调度引擎与重试机制

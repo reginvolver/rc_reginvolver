@@ -8,6 +8,7 @@ import (
 )
 
 func TestHandleDeliverValidation(t *testing.T) {
+	t.Setenv("REGINVOLVER_API_KEY", "test-key")
 	server := NewServer(nil) // Passing nil DB for validation testing
 
 	mux := http.NewServeMux()
@@ -59,6 +60,55 @@ func TestHandleDeliverValidation(t *testing.T) {
 			// Let's assert the expected status code.
 			if rr.Code != tt.expectedStatus {
 				t.Errorf("expected status %d, got %d. Response: %s", tt.expectedStatus, rr.Code, rr.Body.String())
+			}
+		})
+	}
+}
+
+func TestApiKeyMiddleware(t *testing.T) {
+	// Set the environment variable for testing
+	t.Setenv("REGINVOLVER_API_KEY", "prod-secret-key")
+
+	server := NewServer(nil)
+	mux := http.NewServeMux()
+	server.RegisterRoutes(mux)
+
+	tests := []struct {
+		name           string
+		apiKeyHeader   string
+		expectedStatus int
+	}{
+		{
+			name:           "Valid API Key",
+			apiKeyHeader:   "prod-secret-key",
+			expectedStatus: http.StatusAccepted,
+		},
+		{
+			name:           "Invalid API Key",
+			apiKeyHeader:   "wrong-key",
+			expectedStatus: http.StatusUnauthorized,
+		},
+		{
+			name:           "Missing API Key",
+			apiKeyHeader:   "",
+			expectedStatus: http.StatusUnauthorized,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			payload := `{"target_url": "https://example.com"}`
+			req := httptest.NewRequest("POST", "/api/v1/deliver", bytes.NewBufferString(payload))
+			req.Header.Set("Content-Type", "application/json")
+			if tt.apiKeyHeader != "" {
+				req.Header.Set("X-API-Key", tt.apiKeyHeader)
+			}
+
+			rr := httptest.NewRecorder()
+			mux.ServeHTTP(rr, req)
+
+			if rr.Code != tt.expectedStatus {
+				t.Errorf("expected status %d, got %d", tt.expectedStatus, rr.Code)
 			}
 		})
 	}

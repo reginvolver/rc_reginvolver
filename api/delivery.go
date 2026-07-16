@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 
 	"rc_reginvolver/db"
@@ -18,7 +19,24 @@ func NewServer(database *db.DB) *Server {
 }
 
 func (s *Server) RegisterRoutes(mux *http.ServeMux) {
-	mux.HandleFunc("/api/v1/deliver", s.HandleDeliver)
+	mux.HandleFunc("/api/v1/deliver", s.authMiddleware(s.HandleDeliver))
+}
+
+func (s *Server) authMiddleware(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		expectedKey := os.Getenv("REGINVOLVER_API_KEY")
+		if expectedKey == "" {
+			// Require the key to be set for safety.
+			http.Error(w, "API Key environment variable not set", http.StatusInternalServerError)
+			return
+		}
+		actualKey := r.Header.Get("X-API-Key")
+		if actualKey == "" || actualKey != expectedKey {
+			http.Error(w, "Unauthorized", http.StatusUnauthorized)
+			return
+		}
+		next(w, r)
+	}
 }
 
 type DeliverRequest struct {
