@@ -63,3 +63,27 @@ func TestMigrations(t *testing.T) {
 		t.Errorf("table 'delivery_logs' does not exist: %v", err)
 	}
 }
+
+func TestInitDB(t *testing.T) {
+	connStr := os.Getenv("TEST_DATABASE_URL")
+	if connStr == "" {
+		connStr = "postgres://postgres:postgres@localhost:5432/reginvolver?sslmode=disable"
+	}
+
+	// First, let's test with a valid connection string
+	database, err := InitDB(connStr)
+	if err != nil {
+		t.Fatalf("InitDB failed with valid connection string: %v", err)
+	}
+	defer database.Close()
+
+	if err := database.Ping(); err != nil {
+		t.Errorf("database ping failed: %v", err)
+	}
+
+	// Then, let's test with an invalid connection string to see if it returns an error
+	_, err = InitDB("postgres://postgres:postgres@localhost:9999/nonexistent?sslmode=disable")
+	if err == nil {
+		t.Error("InitDB should fail with invalid connection string/host")
+	}
+}
