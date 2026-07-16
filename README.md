@@ -1,18 +1,20 @@
 # RegInvolver API 通知网关 (API Notification Gateway)
 
-`RegInvolver` 是一个专为企业内部多系统设计的高可用、可靠的 API 通知与重试网关服务。它接收各个业务系统的 HTTP(S) 通知请求，并确保至少一次（At-Least-Once）安全投递到对应的第三方外部供应商端点。
+`RegInvolver` 是一个专为企业内部多系统设计的高可用、轻量级且可靠的 API 通知与重试网关服务。它接收各个业务系统的 HTTP(S) 通知请求，并确保至少一次（At-Least-Once）安全投递到对应的第三方外部供应商端点。
+
+本项目在开发过程中，本着 **YAGNI (You Aren't Gonna Need It)** 和 **“克制复杂度”** 的软件工程原则，拒绝了 AI 自动生成的过度包装（如前端管理大盘及非核心管理 API），专注于实现高可靠底层的最小可行实现（MVP）。
 
 ---
 
 ## 📖 对问题的理解
 
-在微服务及企业应用整合实践中，业务系统（如订单、计费、CRM系统）常常需要向外部系统（如广告平台、外部库存系统、第三方支付系统）推送关键通知。直接调用外部 API 面临以下几个痛点：
-1. **网络不可靠**：网络超时、三方服务器短暂宕机都会导致数据推送丢失，缺乏统一持久化队列和智能重试策略。
+在微服务及企业应用整合实践中，业务系统（如广告引流、CRM、库存系统）常常需要向外部供应商（如广告平台、第三方支付、物流系统）推送关键通知。直接调用外部 API 面临以下几个痛点：
+1. **网络与供应商不可靠**：网络超时、三方服务器短暂宕机都会导致数据推送丢失，缺乏统一的持久化队列和智能重试策略。
 2. **三方限流敏感度高**：外部系统普遍有严格的 QPS 限制，若业务系统并发突发暴涨打爆外部 API，会导致 IP 封禁或连续报错。
 3. **系统耦合高**：同步等待外部 API 的响应，严重阻塞核心业务系统的业务流程，降低核心事务吞吐量。
-4. **可观测性缺失**：排查投递失败非常棘手，难以回溯某次通知的实际请求载荷与三方返回日志。
+4. **状态不一致**：本地数据库提交成功后，发送外部通知失败；或通知发送成功，但本地事务回滚。
 
-本系统旨在通过 **异步化解耦**、**ACID 事务型队列（Outbox）**、**域名级非阻塞限流** 以及 **指数退避重试** 来提供高可靠、低成本的工业级通信保障。
+本系统旨在通过 **异步化解耦**、**ACID 事务型队列（Outbox）**、**域名级非阻塞限流** 以及 **指数退避重试** 来提供高可靠、低成本的通用通信保障。
 
 ---
 
@@ -22,97 +24,136 @@
                     ┌────────────────────────┐
                     │  业务系统 (Clients)   │
                     └───────────┬────────────┘
-                                │ (HTTP POST + X-API-Key)
+                                │ (HTTP POST + X-API-Key 鉴权)
                                 ▼
                     ┌────────────────────────┐
-                    │      API Ingest        │ (Go Fiber/Standard Server)
+                    │    Ingestion API       │ (Go 标准 HTTP 服务)
                     └───────────┬────────────┘
                                 │ ( ACID 事务写入 )
                                 ▼
                     ┌────────────────────────┐
-                    │     PostgreSQL DB      │ (持久化与队列)
+                    │     PostgreSQL DB      │ (持久化本地发件箱 Outbox)
                     └───────────┬────────────┘
-                                │ (FOR UPDATE SKIP LOCKED)
+                                │ (SELECT FOR UPDATE SKIP LOCKED)
                                 ▼
                     ┌────────────────────────┐
-                    │    Worker Dispatcher   │ (协程池 + Host 限流)
+                    │    Worker Dispatcher   │ (内存 Host 限流 + 协程池)
                     └───────────┬────────────┘
-                                │ ( 并发投递 )
+                                │ ( 异步并发投递 )
                                 ▼
                     ┌────────────────────────┐
                     │   三方外部供应商 API    │
                     └────────────────────────┘
 ```
 
-### 1. 核心设计机制
-* **投递语义：至少一次 (At-Least-Once)**。系统利用数据库表作为本地发件箱 (Outbox)，只有在接收到外部 API 2xx 响应码后，才在事务中标记为 `success`，并在极端的网络或宕机异常下触发指数重试，去重由外部供应商进行。
-* **事务型队列 (Transactional DB Queue)**：没有引入重量级的专用 MQ (如 Kafka / RabbitMQ)，直接利用 PostgreSQL 的行锁机制：
-  ```sql
-  SELECT ... FROM notifications 
-  WHERE status IN ('pending', 'retrying') AND next_retry_at <= NOW()
-  ORDER BY next_retry_at ASC LIMIT 1
-  FOR UPDATE SKIP LOCKED;
-  ```
-  该机制完美支持了多服务节点/实例的横向扩展，`SKIP LOCKED` 确保多实例并发捞取时互不产生死锁或重复分配。
-* **隔离限流 (Domain Rate Limiting)**：基于 `golang.org/x/time/rate` 令牌桶算法，在内存中进行目标域名级 (Host) 并发管理。触发限流时采用**非阻塞重调度（Allow 失败即释放行锁并将 next_retry_at 延后）**，而非阻塞挂起工作协程，从而防止单域名堵塞打满全局 Worker 池。
-* **指数退避与随机抖动 (Exponential Backoff with Jitter)**：
-  $$\text{backoff} = \min(5\text{s} \times 2^{\text{retry}}, 12\text{h}) \pm 20\%\text{随机抖动}$$
-  有效拉开重试时间轴，避免对外部 API 造成Thundering Herd（惊群雪崩）效应。
-* **内嵌网页控制台 (Embedded Dashboard)**：使用 Go 的 `go:embed` 将包含深色/磨砂玻璃风格的前端单页面应用 (SPA) 直接打包入二进制文件。支持按状态过滤、按 target_url 或 metadata 内的键值 (如 `order_id`) 检索，并提供死信任务一键手动重试。
+### 核心设计机制
+1. **投递语义：至少一次 (At-Least-Once)**
+   系统采用本地发件箱 (Outbox) 模式。通知请求首先持久化存入数据库，状态为 `pending`。只有当外部接收端返回 `2xx` 成功状态码后，网关才在数据库事务中将任务标记为 `success`。任何网络超时或 `5xx` 错误都将保留任务并在计算退避延迟后触发重新投递。去重幂等由外部接收端进行。
+2. **事务型行锁队列 (Transactional DB Queue)**
+   为了保证极简运维和强一致性，系统没有引入复杂的外部消息队列（如 RabbitMQ/Kafka），而是直接使用 PostgreSQL 的行锁机制来实现分布式任务分发：
+   ```sql
+   SELECT id, target_url, method, headers, COALESCE(body, ''), metadata, status, retry_count, max_retries
+   FROM notifications
+   WHERE status IN ('pending', 'retrying')
+     AND next_retry_at <= NOW()
+   ORDER BY next_retry_at ASC
+   LIMIT $1
+   FOR UPDATE SKIP LOCKED;
+   ```
+   * `FOR UPDATE SKIP LOCKED` 允许多个分布式网关实例并发捞取任务而互不阻塞、不产生死锁，实现了完美的水平横向扩展能力。
+3. **域名级非阻塞限流 (Domain Rate Limiting)**
+   每个外部域名的 QPS 限制是隔离的。网关使用 Go 官方的 `golang.org/x/time/rate` 令牌桶算法管理每个 Host 的速率。
+   为了防止单个故障供应商打爆全局全局工作协程池，限流器采用**“非阻塞重调度”**策略：如果目标域名当前超出 QPS 限制，调度引擎不阻塞挂起协程，而是直接修改任务的 `next_retry_at`（延后 2 秒）并提交事务释放行锁，立即开始调度下一个其他域名的任务。这保障了其他健康通道的吞吐量。
+4. **带随机抖动的指数退避重试 (Exponential Backoff with Jitter)**
+   当通知投递失败时，系统将根据重试次数计算下一次投递时间，并在公式中加入 $\pm 20\%$ 的随机抖动（Jitter），拉开请求时间轴，避免对外部不可用的 API 造成 Thundering Herd（惊群雪崩）效应：
+   $$\text{backoff} = \min(5\text{s} \times 2^{\text{retry\_count}}, 12\text{h}) \pm 20\% \text{ Jitter}$$
 
 ---
 
-## 🛠️ 关键工程决策与取舍说明
+## 🛠️ 关键工程决策与取舍
 
-### 1. 为什么不用 RabbitMQ/Kafka，而用 PostgreSQL 作为队列？
-* **优势**：
-  1. **零运维成本**：企业系统中基本都存在数据库，无需额外拉起、维护消息队列集群。
-  2. **绝对一致性 (ACID)**：在 API 接收阶段，任务直接写入 DB。未来如果网关需要和业务 DB 合并，可以完美支持 Transactional Outbox 模式，彻底消除分布式双写不一致。
-  3. **可观测性极佳**：通过 SQL 直接查询任务或死信，Dashboard 直接基于 DB 进行开发，排查与运维体验极佳。
-* **取舍**：PostgreSQL 的行锁和高频更新在高并发（如 10k+ QPS）时会带来表膨胀（Dead Tuples）和 CPU 开销。本系统定位于微服务间的**可靠集成通知**，并发处于中低频（几百到几千 QPS），DB 方案表现极佳且开发效率最高，符合 **YAGNI 原则**。
+### 1. 系统边界 (System Boundaries)
+* **解决的问题**：
+  * **网络抖动与临时宕机**：通过本地 DB 的可靠持久化与指数退避，确保即使网关或外部系统临时不可用，数据也不会丢失并最终送达。
+  * **业务系统解耦**：接收请求并写入 DB 后立即返回 `202 Accepted`，保证核心业务线不受外部 API 超时阻塞。
+  * **三方限流保护**：域名级限流保护，确保通知速率符合供应商的 SLA要求。
+* **不解决的问题**：
+  * **接收端幂等性去重**：因为保障的是“至少一次”送达，在网络瞬断重发等情况下，外部系统可能会收到重复通知。去重属于外部接收方的职责。
+  * **报文合规性/业务校验**：网关只负责通信传输，对 Body 内部业务数据格式不进行语义级别的强校验，避免业务逻辑过度侵入基础设施。
+  * **消息顺序性保证**：由于存在并发投递和失败后延迟重试的机制，不同通知的实际送达顺序可能与创建顺序不一致。若要求严格顺序，业务层需在 Payload 中自带版本号/时间戳，网关选择不解决此问题以避免大幅拉低吞吐量。
 
-### 2. 为什么限流管理器采用“非阻塞重调度”？
-* **优势**：如果某个供应商的 API 宕机或被限流，在阻塞式设计中，大量的 goroutine 会因为等待令牌而阻塞 (Wait)。这会迅速耗尽我们的有界协程池，从而导致发往正常供应商的通知也被积压。非阻塞设计 (`Allow() == false` 立即延后任务并释放 DB Row 锁) 实现了极佳的供应商调用隔离，保障了其他健康通道的吞吐量。
+### 2. 可靠性与失败处理策略
+* **通知投递语义**：确立为 **At-Least-Once (至少一次)**。
+* **长期不可用的处理策略**：
+  * 每次尝试均会在 `delivery_logs` 中记录详细的审计日志（包含 duration, HTTP status, response body 以及具体网络 error）。
+  * 达到 `max_retries`（默认 5 次，可请求级自定义配置）后，任务状态变更为 `failed`（进入死信状态），不再占用 Poller 捞取资源。
+  * 此时，网关保证**数据不丢失**，但由于重试已耗尽，系统选择停止自动轮询。
 
-### 3. 一体化部署：选择 `go:embed` 
-* **优势**：将前后端打包进一个纯 Go 编写的单二进制可执行文件中，不依赖 CDN，不依赖外部 Nginx，通过 Docker-compose 或二进制即可一键拉起部署，极其清爽。
+### 3. 取舍与演进 (Evolution Strategy)
+* **如果流量或复杂度增长，系统如何演进？**
+  * **数据存储与队列分离**：在并发量极高（例如 >5k QPS）时，高频的 DB 轮询和行锁会造成磁盘 I/O 瓶颈与表膨胀。此时可演进为使用 Redis Streams 或 Kafka 作为高速队列缓冲区，仅将最终状态和审计日志异步写入 PostgreSQL 存储。
+  * **回调机制（Webhook Alerting）**：针对耗尽重试次数归档为 `failed` 的任务，网关未来可以引入 Webhook 失效回调机制，反向通知源业务系统，触发业务层的防呆逻辑或人工介入。
+  * **分布式限流**：随着网关实例横向扩展，内存级限流可演进为基于 Redis 的分布式滑动窗口限流，以保证对供应商的总体 QPS 严格受控。
 
 ---
 
-## 🤖 AI 使用说明
+## 🚀 AI 使用说明与工程把关
 
-本作业在 AI（Google DeepMind 团队研发的 coding 智能体 Antigravity）的辅助下，通过 **TDD（测试驱动开发）** 规范进行了系统架构的设计、编码实现与 E2E 验证。
+在本项目的设计与开发中，AI 提供了高效的辅助。然而，**人类工程师在核心决策、边界划定和复杂度管理上进行了绝对的主导与重构**。
 
-### 1. AI 在哪些关键地方提供了帮助？
-* **方案与算法设计**：AI 帮助推演了带有随机抖动 (Jitter) 的指数退避函数（`worker/retry.go`）及域名令牌桶限流算法。
-* **并发模型的构建**：AI 指出了在 Go 协程池中“事务不应在 Dispatcher 统一开启又跨协程共享”的缺陷，并给出了“Dispatcher 独立获取行锁并向下文协程分发 `taskJob` 控制权”的并发架构。
-* **单元测试与集成测试构建**：AI 提供了完整的测试驱动验证方案，编写了 `db_test.go`, `poller_test.go`, `limiter_test.go`, `retry_test.go`, `dashboard_test.go` 和 `e2e_test.go`，全面覆盖了从网络故障、DB 锁竞争到手动重试的全链路行为。
+### 1. AI 方案中的“过度设计”及人类的主动裁剪
+在第一版提交中，AI 助手为了展示其“炫技”能力，自动设计并实现了一套内嵌的前端 Web Dashboard，并配置了多套辅助管理 API（如拉取时间线、手动重试接口）和 API Key 多租户管理等。
+**人类工程师的主动把关**：
+在重新评估 MVP 需求后，人类工程师明确指出这是严重的 **AI 驱动型过度设计 (Over-engineering)**：
+* 本服务作为一个纯底层的 API 通知网关，其核心承诺是“可靠投递”与“高可用并发控制”。前端界面的加入不仅偏离了系统定位，更增加了大量的代码冗余和网络包体积。
+* 人类工程师决定**主动裁剪并推翻这一决策**：完全删除了 `static` 静态资源目录、`api/dashboard.go` 以及所有的 UI 交互代码，使系统代码回归纯粹与轻量，保证了 MVP 方案的克制与优雅。
 
-### 2. AI 给出过哪些你没有采纳的建议？
-* **建议使用 Redis Stream 作为消息队列**：AI 在一开始推荐了双轨制方案（PostgreSQL 存储历史 + Redis 做高吞吐队列）。考虑到这是一个 MVP 项目，且通知网关核心要求是“绝对不可丢失（强一致性）”，引入 Redis 会带来双写一致性维护开销，因此被否决，转而采用纯 DB-based Queue 的 `SKIP LOCKED` 方案。
-* **建议在网关内提供复杂的 OAuth2/RBAC 租户权限体系**：AI 提出在 Dashboard 页面管理多租户 API Key，被否决。本系统是内部通用网关，开发效率和简捷至上，静态的环境变量 `X-API-Key` 校验完全满足防呆需求。
-* **建议使用 Mock 框架进行 HTTP 测试**：被否决。AI 倾向于对 HTTP 发送器做 Interface 隔离和 Mock 测试。我坚持使用 `httptest.NewServer` 搭建真实的本地 HTTP 服务器，这更真实地验证了网络连接、响应读写以及连接池的表现。
+### 2. AI 提供了帮助的关键点
+* **指数退避数学推演**：AI 帮助推演了带有随机抖动 (Jitter) 的指数退避函数（`worker/retry.go`）计算逻辑。
+* ** स्किप 锁并发测试**：AI 编写了高并发下测试 `FOR UPDATE SKIP LOCKED` 行锁并发消费的测试用例（`poller_test.go`），这对于验证多实例安全抢占很有帮助。
+* **Docker 部署配置**：AI 协助配置了 Go 镜像的多阶段构建（Multi-Stage Dockerfile）。
 
-### 3. 哪些关键决策是你自己做出的，以及原因？
-* **使用 `COALESCE` 解决 nullable 字段 scan 问题**：在 E2E 测试中，发现 body 字段在 DB 中为 NULL 时，Go 进行 scan 容易报错。我决定在 SQL 检索层使用 `COALESCE(body, '')` 来进行默认值映射，使 Go 的结构体定义和代码非常清爽，不需要满篇定义 pointer/sql.NullString。
-* **在 Dashboard 上只支持“原封不动重新投递”**：AI 曾提议在 UI 上提供 payload 修改框以方便调试，我否定了该做法。通知网关的职责仅是“通信保障”，业务数据应在源头保证正确性。允许在网关层面直接篡改 HTTP 报文会引入极大的合规和安全性风险，也破坏了微服务架构下的单一数据源（Single Source of Truth）原则。
+### 3. 哪些关键决策由人类自己做出？
+* **数据库级 Schema 自动迁移 (Auto-Migration)**：
+  AI 最初设计的方案中，将数据库的创建和初始化寄希望于外部执行或者测试套件手动运行。人类工程师决定在 Go 的 `db.go` 中引入 `go:embed`，将 `000001_init.up.sql` 嵌入二进制并在服务启动时自动运行 `ExecContext`。这彻底解决了容器冷启动时因为无表而报 HTTP 500 的冷启动缺陷，保障了系统“开箱即用”的极佳体验。
+* **限流处理的“非阻塞重调度”决策**：
+  AI 曾提议在限流触发时阻塞等待（Wait）。人类工程师基于后端真实吞吐量的考虑，决定改为“非阻塞重调度”：若超限则立即修改其 `next_retry_at` 并释放事务行锁，不挂起全局协程，保障了系统对其他健康外部服务的主动隔离性。
+* **E2E 压测与并行测试冲突排查**：
+  在运行测试时发现由于并行共享同一 DB 导致数据竞争，人类工程师主动将测试重构为顺序执行（`-p 1 -count=1`），并确定了测试环境与容器生产环境的连接隔离规则。
 
 ---
 
 ## 🚀 快速开始
 
 ### 运行单元测试与集成测试 (TDD 验证)
-确保你安装了 Go 1.22+，并且本地运行着 PostgreSQL（或者直接通过 `docker-compose` 拉起开发库）：
+确保你安装了 Go 1.22+，并且本地运行着 PostgreSQL（或者直接通过 Docker 启动测试库）：
 ```bash
-# 运行全部测试（包含数据库迁移、限流器、退避算法、Dashboard及全链路E2E测试）
-TEST_DATABASE_URL="postgres://postgres:postgres@localhost:5432/reginvolver?sslmode=disable" go test -v ./...
+# 1. 启动仅 DB 服务的临时容器
+docker-compose up -d db
+
+# 2. 顺序运行全部测试集（包含数据库迁移、限流器、退避算法及全链路 E2E 投递集成测试）
+go test -p 1 -count=1 ./...
 ```
 
-### 使用 Docker-Compose 一键启动服务
+### 使用 Docker-Compose 一键启动生产服务
 在项目根目录下执行：
 ```bash
 docker-compose up --build
 ```
-启动后：
-* **Ingestion API 端点**：`http://localhost:8080/api/v1/deliver` (需要 Header: `X-API-Key: my-super-secret-api-key`)
-* **网页管理后台 Dashboard**：`http://localhost:8080/dashboard/` (默认输入 API Key `my-super-secret-api-key` 即可查看投递大盘)
+* **Ingestion API 投递端点**：`POST http://localhost:8080/api/v1/deliver`  
+* **必填 Header**：`X-API-Key: my-super-secret-api-key`
+* **JSON 请求 Payload 示例**：
+```json
+{
+  "target_url": "https://httpbin.org/post",
+  "method": "POST",
+  "headers": {
+    "Content-Type": "application/json"
+  },
+  "body": "{\"alert\":\"cpu_overload\"}",
+  "metadata": {
+    "env": "production"
+  },
+  "max_retries": 5
+}
+```

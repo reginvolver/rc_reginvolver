@@ -131,47 +131,4 @@ func TestE2EIntegration(t *testing.T) {
 	if logCount != 1 {
 		t.Errorf("expected 1 delivery log, got %d", logCount)
 	}
-
-	// 8. Test manual retry logic E2E
-	// Fail the task manually in DB first to simulate dead-letter
-	_, _ = database.Exec("UPDATE notifications SET status = 'failed' WHERE id = $1", taskID)
-
-	// Call POST /api/v1/tasks/{id}/retry
-	reqRetry, _ := http.NewRequest("POST", fmt.Sprintf("%s/api/v1/tasks/%s/retry", apiServer.URL, taskID), nil)
-	reqRetry.Header.Set("X-API-Key", "e2e-secret-key")
-	respRetry, err := client.Do(reqRetry)
-	if err != nil {
-		t.Fatalf("failed to trigger E2E manual retry: %v", err)
-	}
-	defer respRetry.Body.Close()
-
-	if respRetry.StatusCode != http.StatusOK {
-		t.Fatalf("expected 200 OK from manual retry endpoint, got %d", respRetry.StatusCode)
-	}
-
-	// Wait for worker engine to re-deliver
-	deadlineRetry := time.Now().Add(3 * time.Second)
-	successRetry := false
-	for time.Now().Before(deadlineRetry) {
-		var statusRetry string
-		_ = database.QueryRow("SELECT status FROM notifications WHERE id = $1", taskID).Scan(&statusRetry)
-		if statusRetry == "success" {
-			successRetry = true
-			break
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
-
-	if !successRetry {
-		t.Errorf("manual retry failed to drive task back to success status")
-	}
-
-	// Verify we got 2 attempts logged now
-	err = database.QueryRow("SELECT COUNT(*) FROM delivery_logs WHERE notification_id = $1", taskID).Scan(&logCount)
-	if err != nil {
-		t.Fatalf("failed to query delivery logs count: %v", err)
-	}
-	if logCount != 2 {
-		t.Errorf("expected 2 total delivery logs after manual retry, got %d", logCount)
-	}
 }

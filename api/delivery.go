@@ -8,7 +8,6 @@ import (
 	"strings"
 
 	"rc_reginvolver/db"
-	"rc_reginvolver/static"
 )
 
 type Server struct {
@@ -21,19 +20,6 @@ func NewServer(database *db.DB) *Server {
 
 func (s *Server) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/deliver", s.authMiddleware(s.HandleDeliver))
-	mux.HandleFunc("GET /api/v1/tasks", s.authMiddleware(s.HandleGetTasks))
-	mux.HandleFunc("GET /api/v1/tasks/{id}/logs", s.authMiddleware(s.HandleGetTaskLogs))
-	mux.HandleFunc("POST /api/v1/tasks/{id}/retry", s.authMiddleware(s.HandleRetryTask))
-
-	// Mount embedded dashboard page
-	mux.Handle("GET /dashboard/", http.StripPrefix("/dashboard/", http.FileServer(http.FS(static.Assets))))
-	mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/" {
-			http.Redirect(w, r, "/dashboard/", http.StatusFound)
-			return
-		}
-		http.NotFound(w, r)
-	})
 }
 
 func (s *Server) authMiddleware(next http.HandlerFunc) http.HandlerFunc {
